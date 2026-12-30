@@ -1,0 +1,44 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Extract zip
+        run: |
+          newest=""
+          newest_time=-1
+          # if there are several zips, use the one uploaded last
+          for f in *.zip; do
+            [ -e "$f" ] || continue
+            t=$(git log -1 --format=%ct -- "$f")
+            if [ "${t:-0}" -gt "$newest_time" ]; then newest="$f"; newest_time="${t:-0}"; fi
+          done
+          mkdir extracted
+          if [ -n "$newest" ]; then
+            echo "Extracting $newest"
+            unzip -q "$newest" -d extracted
+          else
+            echo "No zip found, building the repo files"
+            git archive HEAD | tar -x -C extracted
+          fi
+          gradle_file=$(find extracted -name build.gradle | awk '{ print length, $0 }' | sort -n | head -1 | cut -d' ' -f2-)
+          if [ -z "$gradle_file" ]; then echo "No build.gradle found"; exit 1; fi
+          echo "PROJECT=$(dirname "$gradle_file")" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '4.10.3'
+      - name: Build
+        run: gradle build --no-daemon
+        working-directory: ${{ env.PROJECT }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: farmtycoon-jar
+          path: ${{ env.PROJECT }}/build/libs/*.jar
